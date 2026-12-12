@@ -14,7 +14,7 @@ Built with FastAPI, SQLAlchemy, PostgreSQL and Redis Streams. The schema comes f
 Paddle ─ webhook ─▶ EventsAPI ─ paddle:events ─▶ PaddleSync   (User, Order, OrderItem → Postgres)
                                                     ├─ orders:ready ─▶ AuthAPI   (UserLicense → Postgres)
                                                     │                    ├─ orders:licensed ─▶ EventsAPI (confirmation page)
-                                                    │                    └─ emails:license  ─▶ EmailTalker
+                                                    │                    └─ emails:send     ─▶ EmailTalker
                                                     └─ orders:refunded ─▶ AuthAPI   (revoke UserLicense)
 
 Customer Mac (plugin) ─ POST /auth/v1/license/activate ─▶ AuthAPI: check product, expiry, seats → signed token
@@ -28,7 +28,7 @@ AuthAPI consumes `orders:ready` (consumer group `authapi`, a background task in 
 
 1. Load the `Order`, its items, their `ProductLicense`, `Product` and current `ProductVersion` from Postgres.
 2. For each item that is not a trial (`ProductLicense.is_trial`), not an asset (`Product.type = 'asset'`, a download: a key would unlock nothing) and not refunded (`OrderItem.refunded_at`), create `quantity` `UserLicense` rows (`item_index` 1..N), owned by `Order.user_id`, with the catalog `activation_seats` and `expires_at = now + life_duration`.
-3. Publish `OrderLicensed(order_id, paddle_order_id, user_license_ids, items)` on `orders:licensed`, and `SendLicenseEmail` on `emails:license` when there is at least one license.
+3. Publish `OrderLicensed(order_id, paddle_order_id, user_license_ids, items)` on `orders:licensed`, and `LicenseEmail` on `emails:send` when there is at least one license.
 4. Return: the message is acked.
 
 **`OrderLicensed.items`** is what the website's confirmation page shows, one entry per line item: the product (`bundle_id`, `name`, `type`, `version`), the license terms (`paddle_price_id`, `name`, `description`, `activation_seats`, `life_duration_days`, `is_trial`) and its active keys (`license_key`, `item_index`, `expires_at`). Every item is listed, trials, assets and refunded ones included. It is published for every order, even one with no key (trials or assets only, all refunded), so the website stops waiting.
@@ -38,7 +38,7 @@ AuthAPI consumes `orders:ready` (consumer group `authapi`, a background task in 
 
 **Idempotent**: `UNIQUE (paddle_item_id, item_index)` makes a replay insert nothing. The existing licenses are read back and the events are published again with the same ids, so consumers deduplicate on `user_license_ids`. Any error (unknown order, DB down…) leaves the message pending: it is retried, then moved to `orders:ready:dead` after 5 deliveries.
 
-**License keys in Redis**: `orders:licensed` is the one stream that carries keys, because its reader (EventsAPI's claim route, called by the website's confirmation page) never queries Postgres. The `events` package trims it by age (entries are dropped after 1 hour), and AuthAPI logs counts only, never the event. `emails:license` still carries ids only.
+**License keys in Redis**: `orders:licensed` is the one stream that carries keys, because its reader (EventsAPI's claim route, called by the website's confirmation page) never queries Postgres. The `events` package trims it by age (entries are dropped after 1 hour), and AuthAPI logs counts only, never the event. `emails:send` still carries ids only.
 
 ### License revocation (`orders:refunded`)
 
@@ -231,7 +231,7 @@ The license key itself is never written into the token.
 ```
 app/
 ├── main.py                      FastAPI app, lifespan (Licensing service + orders:ready and orders:refunded consumer tasks)
-├── events/handlers.py           orders:ready (issue licenses, publish orders:licensed / emails:license), orders:refunded (revoke)
+├── events/handlers.py           orders:ready (issue licenses, publish orders:licensed / emails:send), orders:refunded (revoke)
 ├── routers/license.py           /license/activate, /license/activate_trial
 ├── services/licensing.py        Business rules: license issuing, validation, activation, trials
 ├── repositories/                LicenseRepository, ProductRepository (data access, on db.Database)

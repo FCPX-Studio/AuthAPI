@@ -20,7 +20,7 @@ class UserLicense(BaseModel):
     bundle_id: Optional[str] = None                 # Licensed extension ID (Product.bundle_id), filled on read
 
 class OrderLicenses(BaseModel):
-    """Licenses of an order, as published in OrderLicensed / SendLicenseEmail"""
+    """Licenses of an order, as published in OrderLicensed / LicenseEmail"""
     order_id: int
     paddle_order_id: str                            # Paddle transaction ID (txn_…)
     user_license_ids: list[int]                     # Ordered by (paddle_item_id, item_index)

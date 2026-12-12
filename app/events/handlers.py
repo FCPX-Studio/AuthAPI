@@ -1,13 +1,13 @@
 """
 Redis stream handlers:
-- orders:ready -> UserLicense -> orders:licensed + emails:license
+- orders:ready -> UserLicense -> orders:licensed + emails:send (LicenseEmail)
 - orders:refunded -> revoke UserLicense
 
 Handlers must be idempotent: EventConsumer delivers at least once and acks only when the handler
 returns. Any exception leaves the message pending: it is retried, then moved to `<stream>:dead`.
 """
-from events import EventPublisher, OrderLicensed, OrderReady, OrderRefunded, SendLicenseEmail
-from events.streams import LICENSE_EMAILS, ORDERS_LICENSED
+from events import EventPublisher, OrderLicensed, OrderReady, OrderRefunded, LicenseEmail
+from events.streams import ORDERS_LICENSED, SEND_EMAILS
 
 from app.services import Licensing
 
@@ -48,8 +48,8 @@ class OrderReadyHandler:
         )
         if order.user_license_ids:
             await self.publisher.publish(
-                LICENSE_EMAILS,
-                SendLicenseEmail(order_id=order.order_id, user_license_ids=order.user_license_ids),
+                SEND_EMAILS,
+                LicenseEmail(order_id=order.order_id, user_license_ids=order.user_license_ids),
             )
 
         # claim=yes/no only: never the hash itself
